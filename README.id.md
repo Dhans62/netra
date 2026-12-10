@@ -18,6 +18,8 @@ Pemindai jaringan lokal untuk Android. Tanpa iklan, tanpa akun, tanpa pelacakan.
 - Produsen dan model untuk perangkat yang mengumumkan dirinya lewat UPnP
 - Lembar detail per perangkat dengan port scan ringan dan pintasan buka di browser
 - Label manual, disimpan hanya di HP kamu
+- Peta jaringan langsung (gateway di tengah, diperbarui tiap 15 detik, bisa dijeda)
+- Nama NetBIOS untuk PC Windows dan Samba
 - Mengikuti tema terang/gelap sistem
 
 Direncanakan: ping, ekspor CSV dan bagikan, pengaturan, ikon aplikasi, dan font bawaan.

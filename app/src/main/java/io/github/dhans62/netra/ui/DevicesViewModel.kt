@@ -3,8 +3,10 @@ package io.github.dhans62.netra.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.dhans62.netra.data.ArpReader
 import io.github.dhans62.netra.data.LabelStore
 import io.github.dhans62.netra.data.MdnsDiscovery
+import io.github.dhans62.netra.data.NetbiosScanner
 import io.github.dhans62.netra.data.NetworkInfoProvider
 import io.github.dhans62.netra.data.PortScanner
 import io.github.dhans62.netra.data.SsdpDiscovery
@@ -13,9 +15,11 @@ import io.github.dhans62.netra.domain.Device
 import io.github.dhans62.netra.domain.Enrichment
 import io.github.dhans62.netra.domain.MdnsInfo
 import io.github.dhans62.netra.domain.NetInfo
+import io.github.dhans62.netra.domain.NetbiosInfo
 import io.github.dhans62.netra.domain.UpnpInfo
 import io.github.dhans62.netra.domain.labelKeys
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class DevicesState(
     val info: NetInfo? = null,
@@ -33,6 +38,8 @@ data class DevicesState(
     val selected: Int? = null,
     val ports: List<Int>? = null,
     val portsLoading: Boolean = false,
+    val macStatus: String? = null,
+    val lastUpdate: Long = 0L,
 )
 
 class DevicesViewModel(app: Application) : AndroidViewModel(app) {
@@ -41,6 +48,8 @@ class DevicesViewModel(app: Application) : AndroidViewModel(app) {
     private val scanner = SubnetScanner()
     private val ssdp = SsdpDiscovery(app)
     private val mdns = MdnsDiscovery(app)
+    private val netbios = NetbiosScanner()
+    private val arp = ArpReader()
     private val portScanner = PortScanner()
     private val labelStore = LabelStore(app)
 
@@ -49,31 +58,43 @@ class DevicesViewModel(app: Application) : AndroidViewModel(app) {
 
     private var job: Job? = null
     private var portJob: Job? = null
+    private val passSeen = mutableSetOf<Int>()
 
     init {
         scan()
     }
 
-    fun scan() {
+    /** keep = true: pindai ulang tanpa mengosongkan daftar (dipakai peta langsung). */
+    fun scan(keep: Boolean = false) {
         job?.cancel()
-        portJob?.cancel()
         val info = provider.current()
         if (info == null) {
             _state.update { DevicesState(labels = it.labels) }
             return
         }
-        _state.update { DevicesState(info = info, scanning = true, labels = it.labels) }
+        passSeen.clear()
+        val prefix = info.ip.substringBeforeLast('.') + "."
+        _state.update { s ->
+            if (keep && s.info?.ip == info.ip) s.copy(info = info, scanning = true)
+            else DevicesState(info = info, scanning = true, labels = s.labels)
+        }
         job = viewModelScope.launch {
             coroutineScope {
                 launch {
                     scanner.scan(info).collect { d ->
+                        passSeen.add(d.octet)
                         _state.update { it.copy(devices = it.devices + (d.octet to d)) }
                     }
                 }
                 launch { safe { ssdp.discover() }?.let { mergeUpnp(it) } }
                 launch { safe { mdns.discover() }?.let { mergeMdns(it) } }
+                launch { safe { netbios.sweep(prefix) }?.let { mergeNetbios(it) } }
             }
-            _state.update { it.copy(scanning = false) }
+            safe { withContext(Dispatchers.IO) { arp.read() } }?.let { mergeMacs(it) }
+            _state.update { s ->
+                val devs = if (keep) s.devices.filterKeys { it in passSeen } else s.devices
+                s.copy(devices = devs, scanning = false, lastUpdate = System.currentTimeMillis())
+            }
         }
     }
 
@@ -102,13 +123,33 @@ class DevicesViewModel(app: Application) : AndroidViewModel(app) {
         s.copy(enrich = en, devices = s.withDiscovered(found.keys))
     }
 
-    /** Perangkat yang memblokir probe tapi menjawab SSDP/mDNS tetap masuk daftar. */
+    private fun mergeNetbios(found: Map<String, NetbiosInfo>) = _state.update { s ->
+        val en = s.enrich.toMutableMap()
+        found.forEach { (ip, n) ->
+            val old = en[ip] ?: Enrichment()
+            en[ip] = old.copy(netbiosName = n.name ?: old.netbiosName, mac = old.mac ?: n.mac)
+        }
+        s.copy(enrich = en, devices = s.withDiscovered(found.keys))
+    }
+
+    private fun mergeMacs(r: ArpReader.Result) = _state.update { s ->
+        val en = s.enrich.toMutableMap()
+        r.macs.forEach { (ip, mac) ->
+            val old = en[ip] ?: Enrichment()
+            if (old.mac == null) en[ip] = old.copy(mac = mac)
+        }
+        s.copy(enrich = en, devices = s.withDiscovered(r.macs.keys), macStatus = r.status)
+    }
+
+    /** Perangkat yang memblokir probe tapi muncul di discovery/ARP tetap masuk daftar. */
     private fun DevicesState.withDiscovered(ips: Collection<String>): Map<Int, Device> {
         val prefix = info?.ip?.substringBeforeLast('.')?.plus(".") ?: return devices
         val m = devices.toMutableMap()
         for (ip in ips) {
             if (!ip.startsWith(prefix)) continue
             val o = ip.substringAfterLast('.').toIntOrNull() ?: continue
+            if (o !in 1..254) continue
+            passSeen.add(o)
             if (o !in m) m[o] = Device(o, ip, null, 0, false)
         }
         return m

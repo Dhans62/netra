@@ -21,29 +21,39 @@ data class Enrichment(
     val vendor: String? = null,
     val mdnsName: String? = null,
     val services: List<String> = emptyList(),
+    val netbiosName: String? = null,
+    val mac: String? = null,
 )
 
 data class UpnpInfo(val name: String?, val manufacturer: String?, val model: String?)
 
 data class MdnsInfo(val name: String, val services: List<String>)
 
+data class NetbiosInfo(val name: String?, val mac: String?)
+
 data class Resolved(val name: String?, val source: String?)
 
-fun resolveName(d: Device, e: Enrichment?): Resolved {
+fun resolveName(d: Device, e: Enrichment?, gateway: String?): Resolved {
     val up = e?.upnpName
     val md = e?.mdnsName
+    val nb = e?.netbiosName
     val host = d.hostname
     return when {
         up != null -> Resolved(up, "UPnP")
         md != null -> Resolved(md, "mDNS")
+        nb != null -> Resolved(nb, "NetBIOS")
         host != null -> Resolved(host, if (d.isSelf) "Perangkat ini" else "DNS")
+        d.ip == gateway -> Resolved("Router", "Gateway")
         else -> Resolved(null, null)
     }
 }
 
 /** Kunci label, urut dari yang paling stabil. Kunci pertama dipakai saat menyimpan. */
 fun labelKeys(d: Device, e: Enrichment?): List<String> =
-    listOfNotNull(d.hostname, e?.mdnsName, e?.upnpName, "ip:${d.ip}")
+    listOfNotNull(d.hostname, e?.mdnsName, e?.upnpName, e?.netbiosName, "ip:${d.ip}")
+
+/** MAC acak/privat: bit "locally administered" menyala (digit kedua 2, 6, A, atau E). */
+fun isRandomMac(mac: String): Boolean = mac.length > 1 && mac[1].uppercaseChar() in "26AE"
 
 val PORT_NAMES: Map<Int, String> = mapOf(
     21 to "FTP",

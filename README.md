@@ -17,6 +17,8 @@ A local network scanner for Android. No ads, no accounts, no tracking.
 - Manufacturer and model for devices that announce themselves via UPnP
 - Per-device detail sheet with a light port scan and an "open in browser" shortcut
 - Manual labels, stored only on your phone
+- Live network map (gateway in the center, refreshes every 15 s, can be paused)
+- NetBIOS names for Windows PCs and Samba shares
 - Follows the system light/dark theme
 
 Planned: ping, CSV export and share, settings, app icon and bundled fonts.

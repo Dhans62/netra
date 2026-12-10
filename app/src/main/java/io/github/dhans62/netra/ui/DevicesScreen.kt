@@ -1,5 +1,6 @@
 package io.github.dhans62.netra.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +64,13 @@ import io.github.dhans62.netra.ui.theme.LocalPalette
 import io.github.dhans62.netra.ui.theme.Palette
 import kotlinx.coroutines.delay
 
-data class RowData(val d: Device, val e: Enrichment?, val r: Resolved, val label: String?) {
+data class RowData(
+    val d: Device,
+    val e: Enrichment?,
+    val r: Resolved,
+    val label: String?,
+    val isGateway: Boolean = false,
+) {
     val title: String? get() = label ?: r.name
 }
 
@@ -78,6 +86,8 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
     val sys = WindowInsets.systemBars.asPaddingValues()
     var toast by remember { mutableStateOf<String?>(null) }
     var filter by remember { mutableStateOf(Filter.All) }
+    var showMap by rememberSaveable { mutableStateOf(false) }
+    var paused by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(toast) {
         if (toast != null) {
@@ -89,11 +99,25 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
         clipboard.setText(AnnotatedString(text))
         toast = "Disalin: $text"
     }
+    BackHandler(enabled = showMap) { showMap = false }
+    LaunchedEffect(showMap, paused) {
+        if (showMap && !paused) {
+            while (true) {
+                delay(15_000)
+                if (!vm.state.value.scanning) vm.scan(keep = true)
+            }
+        }
+    }
 
-    val rows = remember(s.devices, s.enrich, s.labels) {
+    val gw = s.info?.gateway
+    val rows = remember(s.devices, s.enrich, s.labels, gw) {
         s.devices.values.sortedBy { it.octet }.map { d ->
             val e = s.enrich[d.ip]
-            RowData(d, e, resolveName(d, e), labelKeys(d, e).firstNotNullOfOrNull { s.labels[it] })
+            RowData(
+                d, e, resolveName(d, e, gw),
+                labelKeys(d, e).firstNotNullOfOrNull { s.labels[it] },
+                d.ip == gw,
+            )
         }
     }
     val shown = when (filter) {
@@ -137,18 +161,21 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
                         Spacer(Modifier.width(10.dp))
                         Text("Netra", fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     }
-                    Surface(
-                        onClick = { vm.scan() },
-                        enabled = !s.scanning,
-                        shape = RoundedCornerShape(50),
-                        color = p.ink,
-                    ) {
-                        Text(
-                            if (s.scanning) "Memindai" else "Pindai",
-                            color = p.onInk,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PillButton("Peta", false, Modifier) { showMap = true }
+                        Surface(
+                            onClick = { vm.scan() },
+                            enabled = !s.scanning,
+                            shape = RoundedCornerShape(50),
+                            color = p.ink,
+                        ) {
+                            Text(
+                                if (s.scanning) "Memindai" else "Pindai",
+                                color = p.onInk,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -202,7 +229,30 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                     )
                 }
+                s.macStatus?.let { st ->
+                    item {
+                        Text(
+                            "Pembacaan MAC: $st",
+                            color = p.muted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                    }
+                }
             }
+        }
+
+        if (showMap) {
+            MapScreen(
+                rows = rows,
+                gatewayIp = gw,
+                scanning = s.scanning,
+                lastUpdate = s.lastUpdate,
+                paused = paused,
+                onTogglePause = { paused = !paused },
+                onBack = { showMap = false },
+                onSelect = { vm.select(it) },
+            )
         }
 
         if (selRow != null) {
@@ -351,7 +401,7 @@ private fun DeviceRowItem(row: RowData, p: Palette, onOpen: () -> Unit, onCopy: 
                     Text("Tanpa nama", color = p.muted, fontStyle = FontStyle.Italic)
                 }
                 val sub = listOfNotNull(
-                    if (d.isSelf) "Kamu" else null,
+                    if (row.isGateway && row.r.source != "Gateway") "Gateway" else null,
                     row.r.source,
                     row.e?.vendor,
                     if (!d.isSelf && d.latencyMs > 0) "${d.latencyMs} ms" else null,

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.dhans62.netra.domain.COMMON_PORTS
 import io.github.dhans62.netra.domain.PORT_NAMES
+import io.github.dhans62.netra.domain.isRandomMac
 import io.github.dhans62.netra.domain.webUrl
 import io.github.dhans62.netra.ui.theme.LocalPalette
 import io.github.dhans62.netra.ui.theme.Palette
@@ -127,7 +128,7 @@ fun DeviceSheet(
                         d.latencyMs > 0 -> "${d.latencyMs} ms"
                         else -> "Hanya lewat discovery"
                     },
-                    "MAC" to "Tidak tersedia (Android 10+)",
+                    "MAC" to (e?.mac?.let { it + if (isRandomMac(it)) " (acak)" else "" } ?: "Tidak tersedia"),
                 ),
                 p,
             )
@@ -155,7 +156,7 @@ fun DeviceSheet(
                 Spacer(Modifier.width(8.dp))
                 PillButton("Simpan", true, Modifier) { onSave(text) }
             }
-            if (d.hostname == null && e?.mdnsName == null && e?.upnpName == null) {
+            if (d.hostname == null && e?.mdnsName == null && e?.upnpName == null && e?.netbiosName == null) {
                 Text(
                     "Perangkat ini tidak punya nama, jadi label bisa hilang kalau IP-nya berganti.",
                     color = p.muted,
