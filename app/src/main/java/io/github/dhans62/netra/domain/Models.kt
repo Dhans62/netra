@@ -86,3 +86,26 @@ fun webUrl(ip: String, ports: List<Int>): String? {
     val https = listOf(443, 8443).firstOrNull { it in ports } ?: return null
     return "https://$ip" + if (https == 443) "" else ":$https"
 }
+
+enum class DeviceType { Router, Computer, Phone, Tv, Printer, Server, Unknown }
+
+/** Tebakan tipe dari info yang ada. Sengaja sederhana: kalau ragu, hasilnya Unknown. */
+fun deviceType(d: Device, e: Enrichment?, name: String?, isGateway: Boolean): DeviceType {
+    if (isGateway) return DeviceType.Router
+    val services = e?.services.orEmpty()
+    val text = listOfNotNull(name, e?.vendor, e?.upnpName).joinToString(" ").lowercase()
+    fun has(vararg k: String) = k.any { it in text }
+    return when {
+        d.isSelf -> DeviceType.Phone
+        services.any { it == "ipp" || it == "printer" } ||
+            has("printer", "laserjet", "pixma", "epson", "canon", "brother", "deskjet") -> DeviceType.Printer
+        services.any { it == "googlecast" || it == "airplay" } ||
+            has("smart tv", "-tv", "tv-", " tv", "bravia", "chromecast", "roku") -> DeviceType.Tv
+        has("router", "gateway", "tp-link", "totolink", "mikrotik", "ubiquiti") -> DeviceType.Router
+        e?.netbiosName != null || services.any { it == "smb" || it == "workstation" } ||
+            has("desktop", "laptop", "windows", "macbook", "imac") -> DeviceType.Computer
+        services.any { it == "ssh" } || has("raspberry", "synology", "qnap", "ubuntu", "debian") -> DeviceType.Server
+        has("android", "iphone", "ipad", "galaxy", "pixel", "redmi", "xiaomi", "itel", "oppo", "vivo", "realme") -> DeviceType.Phone
+        else -> DeviceType.Unknown
+    }
+}

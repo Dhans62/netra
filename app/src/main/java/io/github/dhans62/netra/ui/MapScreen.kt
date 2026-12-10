@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.dhans62.netra.domain.DeviceType
 import io.github.dhans62.netra.ui.theme.LocalPalette
 import io.github.dhans62.netra.ui.theme.Palette
 import kotlinx.coroutines.delay
@@ -132,7 +133,7 @@ fun MapScreen(
 
             MapNode(
                 x = cx, y = cy, size = 58.dp,
-                text = gateway?.d?.octet?.toString() ?: gatewayIp?.substringAfterLast('.') ?: "?",
+                type = DeviceType.Router,
                 label = "Gateway", ring = p.ok, p = p,
                 onClick = gateway?.let { g -> { onSelect(g.d.octet) } },
             )
@@ -145,8 +146,8 @@ fun MapScreen(
                 }
                 MapNode(
                     x = o.x, y = o.y, size = 46.dp,
-                    text = row.d.octet.toString(),
-                    label = if (row.d.isSelf) "Perangkat ini" else row.title,
+                    type = row.type,
+                    label = if (row.d.isSelf) "Perangkat ini" else (row.title ?: ".${row.d.octet}"),
                     ring = ring, p = p,
                     onClick = { onSelect(row.d.octet) },
                 )
@@ -173,7 +174,7 @@ private fun MapNode(
     x: Float,
     y: Float,
     size: Dp,
-    text: String,
+    type: DeviceType,
     label: String?,
     ring: Color,
     p: Palette,
@@ -197,7 +198,7 @@ private fun MapNode(
             modifier = Modifier.size(size),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text(text, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                DeviceIcon(type, p.ink, Modifier.size(size * 0.5f))
             }
         }
         if (label != null) {

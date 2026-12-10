@@ -1,6 +1,16 @@
 package io.github.dhans62.netra.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -43,6 +54,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -56,6 +68,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.dhans62.netra.domain.Device
+import io.github.dhans62.netra.domain.DeviceType
+import io.github.dhans62.netra.domain.deviceType
 import io.github.dhans62.netra.domain.Enrichment
 import io.github.dhans62.netra.domain.Resolved
 import io.github.dhans62.netra.domain.labelKeys
@@ -63,6 +77,7 @@ import io.github.dhans62.netra.domain.resolveName
 import io.github.dhans62.netra.ui.theme.LocalPalette
 import io.github.dhans62.netra.ui.theme.Palette
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 data class RowData(
     val d: Device,
@@ -70,6 +85,7 @@ data class RowData(
     val r: Resolved,
     val label: String?,
     val isGateway: Boolean = false,
+    val type: DeviceType = DeviceType.Unknown,
 ) {
     val title: String? get() = label ?: r.name
 }
@@ -85,11 +101,13 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
     val clipboard = LocalClipboardManager.current
     val sys = WindowInsets.systemBars.asPaddingValues()
     var toast by remember { mutableStateOf<String?>(null) }
+    var lastToast by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(Filter.All) }
     var showMap by rememberSaveable { mutableStateOf(false) }
     var paused by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(toast) {
+        toast?.let { lastToast = it }
         if (toast != null) {
             delay(1600)
             toast = null
@@ -113,10 +131,13 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
     val rows = remember(s.devices, s.enrich, s.labels, gw) {
         s.devices.values.sortedBy { it.octet }.map { d ->
             val e = s.enrich[d.ip]
+            val r = resolveName(d, e, gw)
+            val isGw = d.ip == gw
             RowData(
-                d, e, resolveName(d, e, gw),
+                d, e, r,
                 labelKeys(d, e).firstNotNullOfOrNull { s.labels[it] },
-                d.ip == gw,
+                isGw,
+                deviceType(d, e, r.name, isGw),
             )
         }
     }
@@ -195,7 +216,7 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
                     )
                 }
             }
-            item { SubnetStrip(s.devices, rows, p) }
+            item { SubnetStrip(s.devices, rows, s.scanning, p) }
             item { Legend(p) }
             if (info != null) {
                 item {
@@ -217,7 +238,11 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
                 }
             }
             items(shown, key = { it.d.octet }) { row ->
-                DeviceRowItem(row, p, onOpen = { vm.select(row.d.octet) }, onCopy = { copy(row.d.ip) })
+                DeviceRowItem(
+                    row, p, Modifier.animateItem(),
+                    onOpen = { vm.select(row.d.octet) },
+                    onCopy = { copy(row.d.ip) },
+                )
             }
             if (info != null) {
                 item {
@@ -242,7 +267,11 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
             }
         }
 
-        if (showMap) {
+        AnimatedVisibility(
+            visible = showMap,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 16 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 24 },
+        ) {
             MapScreen(
                 rows = rows,
                 gatewayIp = gw,
@@ -267,17 +296,18 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
             )
         }
 
-        toast?.let {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = p.ink,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 24.dp),
-            ) {
+        AnimatedVisibility(
+            visible = toast != null,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+            enter = fadeIn(tween(140)) + slideInVertically(tween(180)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 2 },
+        ) {
+            Surface(shape = RoundedCornerShape(50), color = p.ink) {
                 Text(
-                    it,
+                    lastToast,
                     color = p.onInk,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                 )
@@ -287,17 +317,34 @@ fun DevicesScreen(vm: DevicesViewModel = viewModel()) {
 }
 
 @Composable
-private fun SubnetStrip(devices: Map<Int, Device>, rows: List<RowData>, p: Palette) {
+private fun SubnetStrip(devices: Map<Int, Device>, rows: List<RowData>, scanning: Boolean, p: Palette) {
     val named = remember(rows) { rows.filter { it.title != null }.map { it.d.octet }.toSet() }
+    // Animasi hanya hidup saat memindai; saat diam tidak ada frame yang digambar ulang.
+    val phase: State<Float> = if (scanning) {
+        rememberInfiniteTransition(label = "sweep").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
+            label = "phase",
+        )
+    } else {
+        remember { mutableStateOf(-1f) }
+    }
     Canvas(Modifier.fillMaxWidth().aspectRatio(32f / 8f)) {
         val cell = size.width / 32f
+        val ph = phase.value
         for (i in 0 until 254) {
             val d = devices[i + 1]
-            val color = when {
+            var color = when {
                 d == null -> p.line
                 d.isSelf -> p.ok
                 d.octet in named -> p.tag
                 else -> p.ink
+            }
+            if (d == null && ph >= 0f) {
+                val dist = abs((i % 32) / 32f - ph)
+                val k = (1f - dist / 0.14f).coerceIn(0f, 1f)
+                if (k > 0f) color = lerp(p.line, p.muted, k)
             }
             drawCircle(
                 color = color,
@@ -364,39 +411,58 @@ private fun FilterPill(text: String, selected: Boolean, p: Palette, onClick: () 
 }
 
 @Composable
-private fun DeviceRowItem(row: RowData, p: Palette, onOpen: () -> Unit, onCopy: () -> Unit) {
+private fun DeviceRowItem(
+    row: RowData,
+    p: Palette,
+    modifier: Modifier,
+    onOpen: () -> Unit,
+    onCopy: () -> Unit,
+) {
     val d = row.d
     val title = row.title
+    val named = title != null
     Surface(
         onClick = onOpen,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = p.surface,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .width(64.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(p.tag)
-                    .padding(vertical = 11.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    ".${d.octet}",
-                    color = p.tagInk,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
+            Box(Modifier.size(52.dp)) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(if (named) p.tag else p.highlight),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DeviceIcon(row.type, if (named) p.tagInk else p.muted, Modifier.size(26.dp))
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(p.surface)
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                        .background(p.ok),
                 )
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
+                Text(
+                    d.ip,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    maxLines = 1,
+                )
                 if (title != null) {
-                    Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
                     Text("Tanpa nama", color = p.muted, fontStyle = FontStyle.Italic)
                 }
@@ -405,8 +471,10 @@ private fun DeviceRowItem(row: RowData, p: Palette, onOpen: () -> Unit, onCopy: 
                     row.r.source,
                     row.e?.vendor,
                     if (!d.isSelf && d.latencyMs > 0) "${d.latencyMs} ms" else null,
-                ).joinToString(" \u00b7 ").ifEmpty { "Hanya IP yang terdeteksi" }
-                Text(sub, color = p.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ).joinToString(" \u00b7 ")
+                if (sub.isNotEmpty()) {
+                    Text(sub, color = p.muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             CopyButton(p, onCopy)
         }
