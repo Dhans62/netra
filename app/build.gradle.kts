@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val ciKeystore: String? = System.getenv("NETRA_KEYSTORE")
+
 android {
     namespace = "io.github.dhans62.netra"
     compileSdk = 35
@@ -12,11 +14,25 @@ android {
         applicationId = "io.github.dhans62.netra"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    signingConfigs {
+        if (!ciKeystore.isNullOrBlank() && file(ciKeystore).exists()) {
+            create("ci") {
+                storeFile = file(ciKeystore)
+                storePassword = System.getenv("NETRA_KS_PASS")
+                keyAlias = System.getenv("NETRA_KEY_ALIAS")
+                keyPassword = System.getenv("NETRA_KEY_PASS")
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfigs.findByName("ci")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = false
         }

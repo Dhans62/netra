@@ -17,6 +17,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KS_B64: ${{ secrets.NETRA_KEYSTORE_B64 }}
+      NETRA_KS_PASS: ${{ secrets.NETRA_KS_PASS }}
+      NETRA_KEY_ALIAS: ${{ secrets.NETRA_KEY_ALIAS }}
+      NETRA_KEY_PASS: ${{ secrets.NETRA_KEY_PASS }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,6 +33,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+
+      - name: Restore signing key (if configured)
+        if: env.KS_B64 != ''
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/netra.jks"
+          echo "NETRA_KEYSTORE=$RUNNER_TEMP/netra.jks" >> "$GITHUB_ENV"
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
